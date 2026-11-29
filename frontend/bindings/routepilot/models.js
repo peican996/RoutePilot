@@ -125,6 +125,209 @@ export class AppStatus {
     }
 }
 
+/**
+ * ApplyRequest 是前端在「检查配置并启动」按下的那一次请求。
+ */
+export class ApplyRequest {
+    /**
+     * Creates a new ApplyRequest instance.
+     * @param {Partial<ApplyRequest>} [$$source = {}] - The source object to create the ApplyRequest.
+     */
+    constructor($$source = {}) {
+        if (!("mode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (!("network" in $$source)) {
+            /**
+             * Network: sysproxy / tun / none
+             * @member
+             * @type {string}
+             */
+            this["network"] = "";
+        }
+        if (!("forceSystemProxy" in $$source)) {
+            /**
+             * ForceSystemProxy 表示用户已知另一个程序在接管系统代理，仍要本程序接管。
+             * @member
+             * @type {boolean}
+             */
+            this["forceSystemProxy"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ApplyRequest instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ApplyRequest}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ApplyRequest(/** @type {Partial<ApplyRequest>} */($$parsedSource));
+    }
+}
+
+export class ApplyResult {
+    /**
+     * Creates a new ApplyResult instance.
+     * @param {Partial<ApplyResult>} [$$source = {}] - The source object to create the ApplyResult.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("kernelStarted" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["kernelStarted"] = false;
+        }
+        if (!("kernelState" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kernelState"] = "";
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (!("network" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["network"] = "";
+        }
+        if (!("systemProxyOn" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["systemProxyOn"] = false;
+        }
+        if (!("tunOn" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["tunOn"] = false;
+        }
+        if (!("steps" in $$source)) {
+            /**
+             * @member
+             * @type {ApplyStepResult[]}
+             */
+            this["steps"] = [];
+        }
+        if (!("rolledBack" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["rolledBack"] = [];
+        }
+        if (!("issue" in $$source)) {
+            /**
+             * @member
+             * @type {WizardIssue | null}
+             */
+            this["issue"] = null;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ApplyResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ApplyResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField7_0 = $$createType1;
+        const $$createField8_0 = $$createType2;
+        const $$createField9_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("steps" in $$parsedSource) {
+            $$parsedSource["steps"] = $$createField7_0($$parsedSource["steps"]);
+        }
+        if ("rolledBack" in $$parsedSource) {
+            $$parsedSource["rolledBack"] = $$createField8_0($$parsedSource["rolledBack"]);
+        }
+        if ("issue" in $$parsedSource) {
+            $$parsedSource["issue"] = $$createField9_0($$parsedSource["issue"]);
+        }
+        return new ApplyResult(/** @type {Partial<ApplyResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * ApplyStepResult 是单步执行结果，前端按顺序渲染真实进度。
+ */
+export class ApplyStepResult {
+    /**
+     * Creates a new ApplyStepResult instance.
+     * @param {Partial<ApplyStepResult>} [$$source = {}] - The source object to create the ApplyStepResult.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("status" in $$source)) {
+            /**
+             * success / failed / skipped
+             * @member
+             * @type {string}
+             */
+            this["status"] = "";
+        }
+        if (!("message" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["message"] = "";
+        }
+        if (!("elapsedMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ApplyStepResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ApplyStepResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ApplyStepResult(/** @type {Partial<ApplyStepResult>} */($$parsedSource));
+    }
+}
+
 export class ConnView {
     /**
      * Creates a new ConnView instance.
@@ -280,6 +483,262 @@ export class DelaySample {
 }
 
 /**
+ * EnvCheck 是环境体检结果（权限 / 内核 / TUN 依赖 / 系统代理占用）。
+ */
+export class EnvCheck {
+    /**
+     * Creates a new EnvCheck instance.
+     * @param {Partial<EnvCheck>} [$$source = {}] - The source object to create the EnvCheck.
+     */
+    constructor($$source = {}) {
+        if (!("admin" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["admin"] = false;
+        }
+        if (!("kernelState" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kernelState"] = "";
+        }
+        if (!("kernelRunning" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["kernelRunning"] = false;
+        }
+        if (!("kernelVersion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kernelVersion"] = "";
+        }
+        if (!("mixedPort" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["mixedPort"] = 0;
+        }
+        if (!("oursProxyAddr" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["oursProxyAddr"] = "";
+        }
+        if (!("tunReady" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["tunReady"] = false;
+        }
+        if (!("tunMissing" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["tunMissing"] = [];
+        }
+        if (!("systemProxyOn" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["systemProxyOn"] = false;
+        }
+        if (!("systemProxyAddr" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["systemProxyAddr"] = "";
+        }
+        if (!("foreignProxy" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["foreignProxy"] = "";
+        }
+        if (!("subscriptionReady" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["subscriptionReady"] = false;
+        }
+        if (!("nodeCount" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["nodeCount"] = 0;
+        }
+        if (!("currentMode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["currentMode"] = "";
+        }
+        if (!("issues" in $$source)) {
+            /**
+             * @member
+             * @type {WizardIssue[]}
+             */
+            this["issues"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new EnvCheck instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {EnvCheck}
+     */
+    static createFrom($$source = {}) {
+        const $$createField7_0 = $$createType2;
+        const $$createField14_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tunMissing" in $$parsedSource) {
+            $$parsedSource["tunMissing"] = $$createField7_0($$parsedSource["tunMissing"]);
+        }
+        if ("issues" in $$parsedSource) {
+            $$parsedSource["issues"] = $$createField14_0($$parsedSource["issues"]);
+        }
+        return new EnvCheck(/** @type {Partial<EnvCheck>} */($$parsedSource));
+    }
+}
+
+/**
+ * HealthCheck 是网络连通性验证结果，与「内核启动成功」严格分离。
+ */
+export class HealthCheck {
+    /**
+     * Creates a new HealthCheck instance.
+     * @param {Partial<HealthCheck>} [$$source = {}] - The source object to create the HealthCheck.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("checkedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["checkedAt"] = 0;
+        }
+        if (!("kernelApi" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["kernelApi"] = false;
+        }
+        if (!("directOk" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["directOk"] = false;
+        }
+        if (!("directMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["directMs"] = 0;
+        }
+        if (!("directErr" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["directErr"] = "";
+        }
+        if (!("proxyOk" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["proxyOk"] = false;
+        }
+        if (!("proxyMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["proxyMs"] = 0;
+        }
+        if (!("proxyErr" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["proxyErr"] = "";
+        }
+        if (!("proxyAddr" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["proxyAddr"] = "";
+        }
+        if (!("node" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["node"] = "";
+        }
+        if (!("nodeDelay" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["nodeDelay"] = 0;
+        }
+        if (!("issues" in $$source)) {
+            /**
+             * @member
+             * @type {WizardIssue[]}
+             */
+            this["issues"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HealthCheck instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {HealthCheck}
+     */
+    static createFrom($$source = {}) {
+        const $$createField12_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("issues" in $$parsedSource) {
+            $$parsedSource["issues"] = $$createField12_0($$parsedSource["issues"]);
+        }
+        return new HealthCheck(/** @type {Partial<HealthCheck>} */($$parsedSource));
+    }
+}
+
+/**
  * HomeLocation 返回地图上"本机"的位置。
  */
 export class HomeLocation {
@@ -366,7 +825,7 @@ export class LogDelta {
      * @returns {LogDelta}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType0;
+        const $$createField0_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lines" in $$parsedSource) {
             $$parsedSource["lines"] = $$createField0_0($$parsedSource["lines"]);
@@ -530,6 +989,154 @@ export class SiteRule {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new SiteRule(/** @type {Partial<SiteRule>} */($$parsedSource));
+    }
+}
+
+/**
+ * SubCheck 是一次订阅体检的结果。只读，不落任何东西。
+ */
+export class SubCheck {
+    /**
+     * Creates a new SubCheck instance.
+     * @param {Partial<SubCheck>} [$$source = {}] - The source object to create the SubCheck.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("stage" in $$source)) {
+            /**
+             * Stage 标记失败发生在哪一层：url / format / fetch / tls / parse / nodes / ok
+             * @member
+             * @type {string}
+             */
+            this["stage"] = "";
+        }
+        if (!("message" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["message"] = "";
+        }
+        if (!("detail" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+        if (!("elapsedMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["elapsedMs"] = 0;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("nodes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["nodes"] = 0;
+        }
+        if (!("groups" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["groups"] = 0;
+        }
+        if (!("rules" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["rules"] = 0;
+        }
+        if (!("upload" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["upload"] = 0;
+        }
+        if (!("download" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["download"] = 0;
+        }
+        if (!("total" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["total"] = 0;
+        }
+        if (!("expire" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["expire"] = 0;
+        }
+        if (!("isNew" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["isNew"] = false;
+        }
+        if (!("existing" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["existing"] = false;
+        }
+        if (!("suggestInsecure" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["suggestInsecure"] = false;
+        }
+        if (!("issue" in $$source)) {
+            /**
+             * @member
+             * @type {WizardIssue | null}
+             */
+            this["issue"] = null;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SubCheck instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SubCheck}
+     */
+    static createFrom($$source = {}) {
+        const $$createField16_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("issue" in $$parsedSource) {
+            $$parsedSource["issue"] = $$createField16_0($$parsedSource["issue"]);
+        }
+        return new SubCheck(/** @type {Partial<SubCheck>} */($$parsedSource));
     }
 }
 
@@ -752,5 +1359,182 @@ export class TrafficView {
     }
 }
 
+/**
+ * WizardInfo 是向导的对外视图，前端用它决定「要不要弹、从哪一步接上」。
+ */
+export class WizardInfo {
+    /**
+     * Creates a new WizardInfo instance.
+     * @param {Partial<WizardInfo>} [$$source = {}] - The source object to create the WizardInfo.
+     */
+    constructor($$source = {}) {
+        if (!("needed" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["needed"] = false;
+        }
+        if (!("phase" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["phase"] = "";
+        }
+        if (!("step" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["step"] = "";
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (!("network" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["network"] = "";
+        }
+        if (!("hasSubscription" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["hasSubscription"] = false;
+        }
+        if (!("subscriptionName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["subscriptionName"] = "";
+        }
+        if (!("nodeCount" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["nodeCount"] = 0;
+        }
+        if (!("kernelRunning" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["kernelRunning"] = false;
+        }
+        if (!("kernelState" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kernelState"] = "";
+        }
+        if (!("admin" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["admin"] = false;
+        }
+        if (!("completedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["completedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WizardInfo instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WizardInfo}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WizardInfo(/** @type {Partial<WizardInfo>} */($$parsedSource));
+    }
+}
+
+/**
+ * WizardIssue 是给用户看的「原因 / 影响 / 解决 / 能否继续」四元组。
+ * 每个异常都必须填满，前端按 Code 决定展示样式与可用动作。
+ */
+export class WizardIssue {
+    /**
+     * Creates a new WizardIssue instance.
+     * @param {Partial<WizardIssue>} [$$source = {}] - The source object to create the WizardIssue.
+     */
+    constructor($$source = {}) {
+        if (!("code" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["code"] = "";
+        }
+        if (!("reason" in $$source)) {
+            /**
+             * Reason 一句话说清发生了什么。
+             * @member
+             * @type {string}
+             */
+            this["reason"] = "";
+        }
+        if (!("impact" in $$source)) {
+            /**
+             * Impact 说明对用户的实际影响（不是技术后果）。
+             * @member
+             * @type {string}
+             */
+            this["impact"] = "";
+        }
+        if (!("fix" in $$source)) {
+            /**
+             * Fix 给出可执行的下一步。
+             * @member
+             * @type {string}
+             */
+            this["fix"] = "";
+        }
+        if (!("canContinue" in $$source)) {
+            /**
+             * CanContinue 表示带着这个问题能否继续往下走。
+             * @member
+             * @type {boolean}
+             */
+            this["canContinue"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WizardIssue instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WizardIssue}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WizardIssue(/** @type {Partial<WizardIssue>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
+const $$createType0 = ApplyStepResult.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = WizardIssue.createFrom;
+const $$createType4 = $Create.Nullable($$createType3);
+const $$createType5 = $Create.Array($$createType3);

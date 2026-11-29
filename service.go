@@ -290,6 +290,18 @@ type CoreService struct {
 	// 用户明确选择"不再提示"的进程。
 	ignored map[string]bool
 
+	// 首次启动向导进度。只记录阶段/步骤/选择与完成时间，
+	// **不记录订阅 URL**——订阅凭据在 subs.json 里已有唯一一份，
+	// 不在这里复制第二份明文。
+	wizardPhase string
+	wizardStep  string
+	wizardMode  string
+	wizardNet   string
+	wizardDone  int64
+	// wizardApplyMu 串行化"应用向导配置"。用 TryLock 而非 Lock：
+	// 重复点击要立刻被拒绝，而不是排队再启动一次内核。
+	wizardApplyMu sync.Mutex
+
 	trafficMu sync.Mutex
 	lastUp    int64
 	lastDown  int64
@@ -4298,6 +4310,14 @@ type appState struct {
 	// "开机自启后节点变了"就是这么来的，必须由我们落盘再写回。
 	Selections map[string]string `json:"selections,omitempty"`
 
+	// 首次启动向导进度。旧文件没有这些字段，零值即"从未开始"，
+	// 由 GetWizardInfo 按"有订阅即视为已完成"做迁移。
+	WizardPhase  string `json:"wizardPhase,omitempty"`
+	WizardStep   string `json:"wizardStep,omitempty"`
+	WizardMode   string `json:"wizardMode,omitempty"`
+	WizardNet    string `json:"wizardNetwork,omitempty"`
+	WizardDoneAt int64  `json:"wizardDoneAt,omitempty"`
+
 	// 地图本机位置（不填则用默认值）
 	HomeLon   *float64 `json:"homeLon,omitempty"`
 	HomeLat   *float64 `json:"homeLat,omitempty"`
@@ -5602,6 +5622,13 @@ func (s *CoreService) loadAppState() {
 	} else {
 		s.favorites = make(map[string]bool)
 	}
+	// 向导进度原样恢复。不做任何"补齐"：缺失就是从未开始，
+	// 由 GetWizardInfo 统一决定要不要弹、从哪一步接上。
+	s.wizardPhase = st.WizardPhase
+	s.wizardStep = st.WizardStep
+	s.wizardMode = st.WizardMode
+	s.wizardNet = st.WizardNet
+	s.wizardDone = st.WizardDoneAt
 	switch st.Mode {
 	case "rule", "global", "direct":
 		s.mode = st.Mode
@@ -5688,6 +5715,11 @@ func (s *CoreService) saveAppStateErr() error {
 		HomeLon:         &lon,
 		HomeLat:         &lat,
 		HomeLabel:       s.homeLabel,
+		WizardPhase:     s.wizardPhase,
+		WizardStep:      s.wizardStep,
+		WizardMode:      s.wizardMode,
+		WizardNet:       s.wizardNet,
+		WizardDoneAt:    s.wizardDone,
 		Version:         currentConfigVersion,
 	}
 	if s.tunPrevRegistry.Saved {

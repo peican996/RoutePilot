@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 
 import { svc } from "../api";
+import { requestOpenWizard } from "../wizard/events";
 import { TOAST_ERROR_MS, TOAST_NOTE_MS } from "../constants";
 import type { NodeView, SiteRule, Status, SubInfo } from "../types";
 import { fmtVersion } from "../utils";
@@ -784,6 +785,15 @@ export default function SettingsPanel({
     >
       {status.admin ? "管理员" : "普通用户"}
     </span>
+  </div>
+  <div className="kv">
+    <span className="kv-k">
+      配置向导
+      <span className="hint">重新走一遍首次配置流程，不会清除现有订阅和规则</span>
+    </span>
+    <button className="btn sm" onClick={requestOpenWizard}>
+      重新运行
+    </button>
   </div>
   </div>
     </>

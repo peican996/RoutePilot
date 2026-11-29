@@ -20,6 +20,7 @@ import SettingsPanel from "./components/SettingsPanel";
 import LogPanel from "./components/LogPanel";
 import Sidebar from "./components/Sidebar";
 import Topbar from "./components/Topbar";
+import WizardHost from "./wizard/WizardHost";
 import type { Conn, NodeView, Status, SubInfo, SubItem, Tab, Traffic } from "./types";
 import { procKeyLabel } from "./utils";
 
@@ -1332,6 +1333,10 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 首次启动向导。自带可见性判定：老用户/已完成时渲染 null，
+          对主界面零影响；这里只是一个挂载点。 */}
+      <WizardHost />
     </div>
   );
 }

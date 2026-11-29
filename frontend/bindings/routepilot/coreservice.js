@@ -164,12 +164,27 @@ export function FavoriteNodes() {
 }
 
 /**
+ * GetWizardInfo 返回向导状态，并负责「老用户迁移」。
+ * 
+ * 迁移规则（硬要求：老用户不能被强制重新初始化）：
+ *   - 有订阅但没有向导记录 → 视为已完成，静默落盘，绝不弹窗；
+ *   - 有向导记录且为 completed / skipped → 不再弹；
+ *   - 其余（not_started / 中断在中间步骤）→ 需要展示（中断的从原步骤接上）。
+ * @returns {$CancellablePromise<$models.WizardInfo>}
+ */
+export function GetWizardInfo() {
+    return $Call.ByID(323370373).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType5($result);
+    }));
+}
+
+/**
  * HomeLocation 读取当前设置的本机坐标。
  * @returns {$CancellablePromise<$models.HomeLocation>}
  */
 export function HomeLocation() {
     return $Call.ByID(2427181194).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType6($result);
     }));
 }
 
@@ -218,12 +233,20 @@ export function IsFavorite(name) {
 }
 
 /**
+ * IsShuttingDown 表示 Shutdown 已开始，任何新的生命周期操作都应拒绝。
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function IsShuttingDown() {
+    return $Call.ByID(2789813920);
+}
+
+/**
  * ListRules 返回当前生效的分流规则，顺序即匹配顺序。
  * @returns {$CancellablePromise<$models.RuleView[]>}
  */
 export function ListRules() {
     return $Call.ByID(3260939581).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType8($result);
     }));
 }
 
@@ -233,7 +256,7 @@ export function ListRules() {
  */
 export function ListSubscriptions() {
     return $Call.ByID(2081724900).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType9($result);
     }));
 }
 
@@ -254,7 +277,7 @@ export function Logs() {
  */
 export function LogsSince(since) {
     return $Call.ByID(2726614141, since).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType9($result);
+        return $$createType10($result);
     }));
 }
 
@@ -279,7 +302,7 @@ export function Mode() {
  */
 export function NodeDelayHistory() {
     return $Call.ByID(1490866487).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType13($result);
     }));
 }
 
@@ -289,7 +312,7 @@ export function NodeDelayHistory() {
  */
 export function Nodes() {
     return $Call.ByID(14982907).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType14($result);
+        return $$createType15($result);
     }));
 }
 
@@ -307,7 +330,7 @@ export function OpenDataDir() {
  */
 export function ProcessRules() {
     return $Call.ByID(3381254458).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType15($result);
+        return $$createType16($result);
     }));
 }
 
@@ -401,7 +424,7 @@ export function ResetCore() {
  */
 export function ResolveTargets(ips) {
     return $Call.ByID(1147731636, ips).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType9($result);
     }));
 }
 
@@ -520,6 +543,7 @@ export function SetSubInsecure(url, insecure) {
 }
 
 /**
+ * SetSystemProxy 是用户可见的开关，必须与其他代理事务串行。
  * @param {boolean} on
  * @returns {$CancellablePromise<void>}
  */
@@ -564,7 +588,7 @@ export function Shutdown() {
  */
 export function SiteRules() {
     return $Call.ByID(3503135096).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType17($result);
+        return $$createType18($result);
     }));
 }
 
@@ -588,7 +612,7 @@ export function StartKernel() {
  */
 export function Status() {
     return $Call.ByID(506972672).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType18($result);
+        return $$createType19($result);
     }));
 }
 
@@ -614,7 +638,7 @@ export function Subscribe(url) {
  */
 export function Subscription() {
     return $Call.ByID(392029171).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType19($result);
+        return $$createType20($result);
     }));
 }
 
@@ -660,7 +684,7 @@ export function TUNState() {
  */
 export function TestAllNodes() {
     return $Call.ByID(3168033562).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType20($result);
+        return $$createType21($result);
     }));
 }
 
@@ -688,7 +712,7 @@ export function ToggleFavorite(name) {
  */
 export function Traffic() {
     return $Call.ByID(3279408427).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType21($result);
+        return $$createType22($result);
     }));
 }
 
@@ -706,17 +730,11 @@ export function TrafficAlertLimit() {
  */
 export function TrafficHistory() {
     return $Call.ByID(2962103669).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType23($result);
+        return $$createType24($result);
     }));
 }
 
 /**
- * UpdateCore 下载新内核并替换，随后重启内核让新版本生效。
- * 返回新内核的 sha256 前 12 位。
- * 
- * url 参数只用于比对：真正下载的地址由后端重新向 GitHub 查询后决定。
- * 否则前端（或任何能调用本方法的东西）传一个任意 URL 就能让我们
- * 下载并执行任意程序——TUN 场景下还是管理员权限。
  * @param {string} url
  * @returns {$CancellablePromise<string>}
  */
@@ -732,28 +750,157 @@ export function WindowBounds() {
     return $Call.ByID(1051049939);
 }
 
+/**
+ * WizardApply 把用户选择一次性落到系统上。
+ * 
+ * 顺序：确保内核运行 → 设置代理模式 → 建立网络接管。
+ * 每一步都记录真实结果；失败时不谎报成功，并把「本次自己做的改动」回滚。
+ * 网络连通性不在这里判定（由 WizardVerify 单独做）——避免
+ * 「内核起来了」被当成「网络通了」。
+ * @param {$models.ApplyRequest} req
+ * @returns {$CancellablePromise<$models.ApplyResult>}
+ */
+export function WizardApply(req) {
+    return $Call.ByID(3637717647, req).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType25($result);
+    }));
+}
+
+/**
+ * WizardCheckSubscription 真实拉取并解析订阅，返回结构化结论。
+ * 
+ * 只读：不落盘、不切换激活订阅、不重启内核。真正应用仍然走 Subscribe(),
+ * 保证「验证」和「应用」是两条路径——避免用验证结果冒充已生效。
+ * @param {string} rawURL
+ * @param {boolean} insecure
+ * @returns {$CancellablePromise<$models.SubCheck>}
+ */
+export function WizardCheckSubscription(rawURL, insecure) {
+    return $Call.ByID(1044086542, rawURL, insecure).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType26($result);
+    }));
+}
+
+/**
+ * WizardComplete 标记向导完成。之后不再自动弹出。
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardComplete() {
+    return $Call.ByID(1405677926);
+}
+
+/**
+ * WizardEnvironment 汇总接管前必须知道的环境事实。
+ * @returns {$CancellablePromise<$models.EnvCheck>}
+ */
+export function WizardEnvironment() {
+    return $Call.ByID(4287152814).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType27($result);
+    }));
+}
+
+/**
+ * WizardReset 允许老用户重新走一遍向导（设置页入口）。
+ * 只重置向导进度，**不碰订阅、规则、代理状态**。
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardReset() {
+    return $Call.ByID(4184366196);
+}
+
+/**
+ * WizardSaveChoice 记录用户在步骤里的选择（模式 / 接管方式）。
+ * @param {string} mode
+ * @param {string} network
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardSaveChoice(mode, network) {
+    return $Call.ByID(1387317287, mode, network);
+}
+
+/**
+ * WizardSetStep 记录当前步骤，供中断后恢复。
+ * @param {string} phase
+ * @param {string} step
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardSetStep(phase, step) {
+    return $Call.ByID(3042925341, phase, step);
+}
+
+/**
+ * WizardSkip 用户主动跳过。与完成等价（不再弹），但保留「重新配置」入口。
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardSkip() {
+    return $Call.ByID(1495872390);
+}
+
+/**
+ * WizardStart 开始（或重新开始）向导。
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardStart() {
+    return $Call.ByID(1671437211);
+}
+
+/**
+ * WizardSubscribe 应用订阅（新订阅专用，支持"忽略证书校验"）。
+ * 
+ * 刻意不复制 subscribe() 的业务逻辑：这里只复用它的两半
+ * （fetchSubscription + applySubscriptionExpect），落盘、内核重载、
+ * 多订阅列表维护等行为完全一致。已有的 subscribe() 一行未改。
+ * @param {string} rawURL
+ * @param {boolean} insecure
+ * @returns {$CancellablePromise<void>}
+ */
+export function WizardSubscribe(rawURL, insecure) {
+    return $Call.ByID(1089248831, rawURL, insecure);
+}
+
+/**
+ * WizardVerify 真实发起网络请求，判断「能不能上网」。
+ * 
+ * 刻意与 WizardApply 分离：内核进程活着只说明配置被接受，
+ * 不代表代理链路通。这里做三件事：
+ *  1. 打内核控制接口（API 是否可用）
+ *  2. 直连基线（排除"本机根本没网"）
+ *  3. 走本地代理端口发请求（真正的代理链路）
+ * @returns {$CancellablePromise<$models.HealthCheck>}
+ */
+export function WizardVerify() {
+    return $Call.ByID(3549420512).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType28($result);
+    }));
+}
+
 // Private type creation functions
 const $$createType0 = kernel$0.LatestInfo.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);
 const $$createType2 = $models.ConnView.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $models.HomeLocation.createFrom;
-const $$createType6 = $models.RuleView.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $Create.Map($Create.Any, $Create.Any);
-const $$createType9 = $models.LogDelta.createFrom;
-const $$createType10 = $models.DelaySample.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $Create.Map($Create.Any, $$createType11);
-const $$createType13 = $models.NodeView.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Map($Create.Any, $Create.Any);
-const $$createType16 = $models.SiteRule.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $models.AppStatus.createFrom;
-const $$createType19 = $models.SubInfo.createFrom;
-const $$createType20 = $Create.Map($Create.Any, $Create.Any);
-const $$createType21 = $models.TrafficView.createFrom;
-const $$createType22 = $models.TrafficSample.createFrom;
-const $$createType23 = $Create.Array($$createType22);
+const $$createType5 = $models.WizardInfo.createFrom;
+const $$createType6 = $models.HomeLocation.createFrom;
+const $$createType7 = $models.RuleView.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Map($Create.Any, $Create.Any);
+const $$createType10 = $models.LogDelta.createFrom;
+const $$createType11 = $models.DelaySample.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Map($Create.Any, $$createType12);
+const $$createType14 = $models.NodeView.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $Create.Map($Create.Any, $Create.Any);
+const $$createType17 = $models.SiteRule.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $models.AppStatus.createFrom;
+const $$createType20 = $models.SubInfo.createFrom;
+const $$createType21 = $Create.Map($Create.Any, $Create.Any);
+const $$createType22 = $models.TrafficView.createFrom;
+const $$createType23 = $models.TrafficSample.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $models.ApplyResult.createFrom;
+const $$createType26 = $models.SubCheck.createFrom;
+const $$createType27 = $models.EnvCheck.createFrom;
+const $$createType28 = $models.HealthCheck.createFrom;
