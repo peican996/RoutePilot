@@ -36,6 +36,12 @@ func (c *Client) CloseIdleConnections() {
 	c.hc.CloseIdleConnections()
 }
 
+// maxResponseBytes 是内核 API 响应体的读取上限。
+//
+// 控制 API 只监听本机，但端口可能被别的进程抢占（或内核被换成了
+// 恶意版本）；不设上限时一个无限响应就能把这个高权限进程的内存打满。
+const maxResponseBytes = 8 << 20
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	var rdr io.Reader
 	if body != nil {
@@ -61,9 +67,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	// 多读一个字节用于区分"正好到上限"和"超过上限"。
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(data) > maxResponseBytes {
+		return fmt.Errorf("内核响应过大（超过 %d 字节），已拒绝处理", maxResponseBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("内核 API 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))

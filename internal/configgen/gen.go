@@ -1,10 +1,13 @@
 package configgen
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -50,6 +53,11 @@ type Options struct {
 
 	// Base 是订阅解析出来的原始配置。为空时退化为一份最小可用的直连配置。
 	Base map[string]any
+
+	// Warnings 收集 Build 过程中发现的可疑配置项（人类可读的完整文案）。
+	// 非 nil 时才会写入；Write 用它来决定是否拒绝落盘，其他调用方可以忽略。
+	// 用指针是为了在不改 Build 签名的前提下让调用方拿到"发现了什么"。
+	Warnings *[]string
 }
 
 func (o *Options) applyDefaults() {
@@ -151,7 +159,12 @@ func deepCopy(v any) any {
 //
 // 这些字段要么会额外开放入站端口（listeners / tunnels / port / socks-port /
 // redir-port / tproxy-port），要么会把控制面板或认证逻辑塞进内核
-// （external-ui / authentication），要么可能引入脚本执行。
+// （external-ui / authentication），要么会改写内核对外暴露的方式
+// （external-controller-tls / -unix / -pipe / -cors、external-doh-server）、
+// 要么能注入外部地址或证书（geox-url / geo-auto-update / tls），
+// 要么可能引入脚本执行（script）。
+// 注意：mihomo 里 bind-address 只约束 mixed-port 这类普通入站，
+// 并不约束 external-controller-* 与 listeners，所以这些必须显式删掉。
 // 本应用只负责一个监听在 127.0.0.1 的混合端口，其余一律不应由订阅决定。
 var strippedSubscriptionKeys = []string{
 	"listeners",
@@ -164,6 +177,14 @@ var strippedSubscriptionKeys = []string{
 	"external-ui",
 	"external-ui-url",
 	"external-ui-name",
+	"external-controller-tls",
+	"external-controller-unix",
+	"external-controller-pipe",
+	"external-controller-cors",
+	"external-doh-server",
+	"tls",
+	"geox-url",
+	"geo-auto-update",
 	"script",
 }
 
@@ -172,6 +193,67 @@ func sanitizeSubscriptionConfig(cfg map[string]any) {
 		delete(cfg, k)
 	}
 }
+
+// ErrUntrustedConfig 表示订阅里出现了本应用无法安全接管的字段，
+// 本次配置被整体拒绝。上层可以用 errors.Is 识别并提示用户换订阅。
+var ErrUntrustedConfig = errors.New("订阅配置不可信")
+
+// listenerKeyAllowlist 是本应用自己写入的、名字看起来像监听开关的字段。
+// 出口断言只对这几个放行，其余同形字段一律视为订阅注入。
+var listenerKeyAllowlist = map[string]bool{
+	"mixed-port":               true, // 本应用写入
+	"external-controller":      true, // 本应用写入，且固定绑定 127.0.0.1
+	"external-controller-cors": true, // 本应用写入，来源已收紧到不可匹配
+}
+
+// looksLikeListenerKey 判断一个顶层字段是否会扩大内核的监听面。
+//
+// 不改成严格白名单：机场配置里 proxies / proxy-groups / rules /
+// rule-providers / proxy-providers / sniffer / experimental / dns 等字段
+// 必须原样保留，白名单会直接打断真实订阅。这里只盯"会多开一个口子"的形状。
+func looksLikeListenerKey(k string) bool {
+	if listenerKeyAllowlist[k] {
+		return false
+	}
+	switch k {
+	case "listeners", "tunnels", "authentication", "tls":
+		return true
+	}
+	return strings.HasPrefix(k, "external-") || strings.HasSuffix(k, "-port")
+}
+
+// assertNoListenerSurface 是清洗之后的最后一道闸。
+// 黑名单难免漏掉新版本 mihomo 新增的字段，一旦真有漏网的，这里必须能被看见：
+// 命中即记入告警，由 Write 拒绝落盘，而不是让内核悄悄多监听一个端口。
+func assertNoListenerSurface(cfg map[string]any, out *[]string) {
+	if out == nil {
+		return
+	}
+	keys := make([]string, 0, len(cfg))
+	for k := range cfg {
+		keys = append(keys, k)
+	}
+	// 排序只为让告警文案（以及测试断言）稳定，map 遍历顺序是随机的。
+	sort.Strings(keys)
+	for _, k := range keys {
+		if looksLikeListenerKey(k) {
+			*out = append(*out, fmt.Sprintf(
+				"订阅包含会额外开放监听的字段 %q，已拒绝使用该订阅配置", k))
+		}
+	}
+}
+
+// enableControllerCORS 控制是否向内核显式写入收紧后的 CORS 策略。
+// 改成 false 即可一行回滚到"不写该字段"的行为。
+const enableControllerCORS = true
+
+// controllerCORSPlaceholderOrigin 是一个永远不可能匹配浏览器 Origin 的占位来源。
+//
+// 为什么不直接写空数组：mihomo 的 allow-origins 在部分版本里会把"空列表"
+// 当成未配置而回落到默认的 "*"（全放行）。写一个 .invalid 域名（RFC 2606
+// 保留 TLD，永远不会被注册）既能保证列表非空、绕开这层默认值，又同样
+// 不会放行任何真实站点。
+const controllerCORSPlaceholderOrigin = "https://routepilot.invalid"
 
 // Build 组装最终的配置对象。
 //
@@ -201,6 +283,15 @@ func Build(o Options) map[string]any {
 	cfg["mode"] = o.Mode
 	cfg["log-level"] = "info"
 	cfg["external-controller"] = fmt.Sprintf("127.0.0.1:%d", o.APIPort)
+	// 控制 API 只给本应用自己用。默认的 CORS 允许任意来源，等于把本机
+	// 浏览器里的任意网页变成 API 客户端；显式收紧到不可匹配的占位来源。
+	// 必须在 sanitizeSubscriptionConfig 之后写，否则会被订阅里的同名字段顶掉。
+	if enableControllerCORS {
+		cfg["external-controller-cors"] = map[string]any{
+			"allow-origins":         []string{controllerCORSPlaceholderOrigin},
+			"allow-private-network": false,
+		}
+	}
 	cfg["secret"] = o.Secret
 
 	// 整个项目的地基：打开它，/connections 返回的每条连接才会带 processPath，
@@ -352,6 +443,10 @@ func Build(o Options) map[string]any {
 		delete(cfg, "tun")
 	}
 
+	// 出口断言放在最后：此时配置已经是我们真正要交给内核的那一份，
+	// 扫到的任何"像监听开关"的顶层字段都只能来自订阅。
+	assertNoListenerSurface(cfg, o.Warnings)
+
 	return cfg
 }
 
@@ -404,11 +499,19 @@ func MainProxyGroup(cfg map[string]any) string {
 }
 
 // Write 把配置写到 dataDir/config.yaml 并返回路径。
+//
+// 出口断言命中时直接失败：订阅想多开监听口子，宁可这次启不了内核，
+// 也不能把控制面暴露在非预期端口上。
 func Write(dataDir string, o Options) (string, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return "", fmt.Errorf("创建数据目录失败: %w", err)
 	}
+	var warnings []string
+	o.Warnings = &warnings
 	cfg := Build(o)
+	if len(warnings) > 0 {
+		return "", fmt.Errorf("%w：%s", ErrUntrustedConfig, strings.Join(warnings, "；"))
+	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return "", fmt.Errorf("序列化配置失败: %w", err)
@@ -449,9 +552,31 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameWithRetry(tmp, path); err != nil {
 		return err
 	}
 	done = true
 	return nil
+}
+
+// renameWithRetry 用 Rename 原子替换目标文件。
+// Windows 上目标文件可能被杀毒/索引程序短暂占用，Rename 会返回
+// ERROR_SHARING_VIOLATION；做几次短重试即可跨过这个窗口
+// （与 internal/kernel/update.go 的 replaceFileWithRetry 同策略）。
+func renameWithRetry(src, dst string) error {
+	delays := [...]time.Duration{
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+	}
+	var err error
+	for i := 0; ; i++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if i >= len(delays) {
+			return err
+		}
+		time.Sleep(delays[i])
+	}
 }

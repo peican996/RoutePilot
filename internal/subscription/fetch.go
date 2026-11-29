@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -365,6 +366,12 @@ func Fetch(ctx context.Context, subURL string, allowInsecure bool) (*Result, err
 // parseClashConfig 判断并解析 Clash 配置。没有 proxies 字段就不算 Clash，
 // 交给 base64 / URI 分支继续识别。
 func parseClashConfig(body []byte) (map[string]any, bool) {
+	// 必须先过结构预算：yaml.v3 在反序列化成 map 时会逐键做唯一性检查，
+	// 单个 mapping 的键数是 O(n²)。8MiB body 可以塞进 83 万个键，
+	// 实测 16 万键要 95.9 秒，单核会被一个订阅钉死 40 分钟以上。
+	if !yamlWithinBudget(body) {
+		return nil, false
+	}
 	var cfg map[string]any
 	if err := yaml.Unmarshal(body, &cfg); err != nil || cfg == nil {
 		return nil, false
@@ -374,6 +381,72 @@ func parseClashConfig(body []byte) (map[string]any, bool) {
 		return nil, false
 	}
 	return cfg, true
+}
+
+const (
+	// maxYAMLNodes 限制整棵 YAML 树的节点总数。正常订阅（几千节点 + 几万规则）
+	// 远低于此；超出的文档按"不是 Clash 配置"处理。
+	maxYAMLNodes = 200000
+	// maxMappingKeys 限制单个 mapping 的直接子键数，直接掐掉 O(n²) 唯一键检查。
+	// 真实订阅里最大的 mapping 是 proxies / rule-providers 名字表，数量级是千；
+	// 1 万留了两三个数量级的余量，同时把最坏耗时压到 1 万² 的可接受范围。
+	maxMappingKeys = 10000
+	// maxYAMLDepth 限制嵌套深度。正常配置不超过 10 层，200 层只是防炸栈的兜底。
+	maxYAMLDepth = 200
+)
+
+// yamlNodeBudgetFrame 是显式栈里的一帧。用显式栈而不是递归，
+// 是为了避免在"深层嵌套"这种输入上自己把 goroutine 栈撑爆。
+type yamlNodeBudgetFrame struct {
+	node  *yaml.Node
+	depth int
+}
+
+// yamlWithinBudget 先做一次线性的 Node 解析，再统计结构规模。
+// 解析成 yaml.Node 不触发唯一键检查，几十万节点也只有几十毫秒。
+func yamlWithinBudget(body []byte) bool {
+	var root yaml.Node
+	// 解析失败就不必往下走了：后面那次 Unmarshal 一样会失败。
+	if err := yaml.Unmarshal(body, &root); err != nil {
+		return true
+	}
+	if reason, ok := yamlBudgetViolation(&root); !ok {
+		log.Printf("订阅 YAML 结构超出预算（%s），已按非 Clash 配置处理", reason)
+		return false
+	}
+	return true
+}
+
+// yamlBudgetViolation 返回 (超限原因, 是否在预算内)。
+func yamlBudgetViolation(root *yaml.Node) (string, bool) {
+	stack := make([]yamlNodeBudgetFrame, 0, 64)
+	stack = append(stack, yamlNodeBudgetFrame{node: root})
+	nodes := 0
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if f.node == nil {
+			continue
+		}
+		nodes++
+		if nodes > maxYAMLNodes {
+			return fmt.Sprintf("节点数超过 %d", maxYAMLNodes), false
+		}
+		if f.depth > maxYAMLDepth {
+			return fmt.Sprintf("嵌套深度超过 %d", maxYAMLDepth), false
+		}
+		if f.node.Kind == yaml.MappingNode {
+			// Content 是 [k1,v1,k2,v2,...]，键数是长度的一半。
+			if keys := len(f.node.Content) / 2; keys > maxMappingKeys {
+				return fmt.Sprintf("单个映射的键数 %d 超过 %d", keys, maxMappingKeys), false
+			}
+		}
+		next := f.depth + 1
+		for _, child := range f.node.Content {
+			stack = append(stack, yamlNodeBudgetFrame{node: child, depth: next})
+		}
+	}
+	return "", true
 }
 
 // collectClashMeta 统计 Clash 配置里的节点/策略组/规则。

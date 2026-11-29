@@ -4,12 +4,15 @@ package autostart
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -17,6 +20,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"routepilot/internal/kernel"
 )
 
 const (
@@ -161,6 +166,16 @@ func Set(enable bool, elevated bool) error {
 			deleteRunValue()
 			return nil
 		}
+		// 计划任务以 HighestAvailable 运行，等于"管理员执行这个 exe"。
+		// 目录普通用户能写，就等于给自己留了一条稳定的本地提权路径，
+		// 这种任务宁可不建：回退到普通自启并说明原因。
+		if err := elevatedAutostartAllowed(); err != nil {
+			fallback := writeRunValue()
+			if fallback != nil {
+				return fmt.Errorf("%v，普通自启也失败: %w", err, fallback)
+			}
+			return fmt.Errorf("%v，已回退为普通自启", err)
+		}
 		if err := createTask(); err != nil {
 			fallback := writeRunValue()
 			if fallback != nil {
@@ -190,6 +205,11 @@ func UpgradeIfElevated() error {
 		return err
 	}
 	if st == taskNotFound && runValueExists() {
+		// 与 Set 相同的判定：开机时的自动升级不能绕过这条限制，
+		// 否则把软件装在用户目录的人一样会得到一条提权任务。
+		if err := elevatedAutostartAllowed(); err != nil {
+			return err
+		}
 		if err := createTask(); err != nil {
 			return err
 		}
@@ -250,6 +270,43 @@ func removeRunValue() {
 	}
 }
 
+// CanUseElevatedAutostart 判断该可执行文件是否适合创建管理员计划任务。
+//
+// 计划任务以 HighestAvailable 运行，等价于"管理员执行这个 exe"。
+// 若 exe 所在目录可被普通用户改写，别人替换 exe 后下次登录就是管理员代码，
+// 因此这种安装位置不允许创建管理员自启（普通 Run 项不受影响）。
+// 判定出错时同样拒绝：宁可退回普通自启，也不留一条无法确认的提权路径。
+func CanUseElevatedAutostart(exe string) error {
+	writable, err := kernel.DirWritableByNonAdmin(filepath.Dir(exe))
+	if err != nil {
+		return fmt.Errorf("无法确认程序目录是否可被普通用户改写（%v），不能创建管理员自启，请安装到 Program Files", err)
+	}
+	if writable {
+		return fmt.Errorf("程序位于可被普通用户改写的目录，不能创建管理员自启，请安装到 Program Files")
+	}
+	return nil
+}
+
+// elevatedAutostartAllowed 对当前进程的可执行文件做上述判定。
+func elevatedAutostartAllowed() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("获取程序路径失败: %w", err)
+	}
+	return CanUseElevatedAutostart(exe)
+}
+
+// taskXMLDir 是计划任务 XML 的临时目录。
+// 不再用 %TEMP%：那里是全局可写、名字可预测的公共场地，
+// 文件一旦被同用户进程替换，提权后的 schtasks 就会执行别人的命令。
+func taskXMLDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("获取用户配置目录失败: %w", err)
+	}
+	return filepath.Join(base, appName, "autostart-xml"), nil
+}
+
 func createTask() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -260,23 +317,65 @@ func createTask() error {
 		return err
 	}
 
-	f, err := os.CreateTemp("", "routepilot-task-*.xml")
+	dir, err := taskXMLDir()
 	if err != nil {
 		return err
 	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(xmlData); err != nil {
-		f.Close()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("创建任务定义目录失败: %w", err)
+	}
+
+	nameBytes := make([]byte, 8)
+	if _, err := rand.Read(nameBytes); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
+	name := filepath.Join(dir, "task-"+hex.EncodeToString(nameBytes)+".xml")
+
+	// 直接用 CreateFile 建文件，并在整个 schtasks 期间持有句柄。
+	// 共享模式只给 FILE_SHARE_READ：
+	//   - schtasks 以只读方式打开不受影响；
+	//   - 其他进程想写或删除会因共享冲突失败，无法在读取前替换内容。
+	// 句柄自始至终不关闭，也就不存在"写完→重新打开"之间的替换窗口。
+	pathPtr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(
+		pathPtr,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ,
+		nil,
+		windows.CREATE_NEW,
+		windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return fmt.Errorf("创建任务定义文件失败: %w", err)
+	}
+	f := os.NewFile(uintptr(h), name)
+	cleanup := func() {
+		if f != nil {
+			_ = f.Close()
+			f = nil
+		}
+		_ = os.Remove(name)
+	}
+	defer cleanup()
+
+	if _, err := f.Write(xmlData); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		return err
 	}
 
-	out, err := exec.Command("schtasks", "/Create", "/TN", taskName, "/XML", name, "/F").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, bytes.TrimSpace(out))
+	out, runErr := exec.Command("schtasks", "/Create", "/TN", taskName, "/XML", name, "/F").CombinedOutput()
+	// 先关句柄再删文件：Windows 上被打开的只读共享句柄会阻止删除。
+	_ = f.Close()
+	f = nil
+	_ = os.Remove(name)
+	if runErr != nil {
+		return fmt.Errorf("%v: %s", runErr, bytes.TrimSpace(out))
 	}
 	return nil
 }

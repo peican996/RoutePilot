@@ -907,6 +907,24 @@ func extractMihomo(zipData []byte) ([]byte, error) {
 	return nil, fmt.Errorf("压缩包里没有 mihomo.exe")
 }
 
+// customCoreTrusted 判断磁盘上的自定义内核是否可以采用。
+//
+// 只有当"当前进程已提权"且"内核所在目录可被普通用户改写"同时成立时才拒绝：
+// 低权限进程执行用户可改写的二进制没有权限提升，不构成额外风险；
+// 提权进程（TUN 场景）执行它就是一条稳定的本地提权路径。
+// 判定本身失败时按"可写"处理，宁可靠内置内核。
+func (m *Manager) customCoreTrusted(binDir string) bool {
+	if !isElevated() {
+		return true
+	}
+	writable, err := DirWritableByNonAdmin(binDir)
+	if err != nil {
+		m.Logs.Add(fmt.Sprintf("无法判定内核目录权限，按不可信处理: %v", err))
+		return false
+	}
+	return !writable
+}
+
 // EnsureBinary 把内置内核释放到磁盘。
 //
 // 如果检测到"已手动升级"标记，说明磁盘上的内核比 embed 的新，
@@ -921,20 +939,27 @@ func (m *Manager) EnsureBinary(embedded []byte) (string, error) {
 
 	// 手动升级过就用磁盘上的版本（先校验文件仍然可用）
 	if IsCustomCore(m.dataDir) {
-		if data, err := os.ReadFile(target); err == nil {
-			if validatePE(data) == nil {
-				m.mu.Lock()
-				m.exePath = target
-				m.mu.Unlock()
-				return target, nil
+		if m.customCoreTrusted(binDir) {
+			if data, err := os.ReadFile(target); err == nil {
+				if validatePE(data) == nil {
+					m.mu.Lock()
+					m.exePath = target
+					m.mu.Unlock()
+					return target, nil
+				}
+				m.Logs.Add("已升级的内核文件无效，回退到内置版本")
+				ClearCustomMark(m.dataDir)
+			} else if !os.IsNotExist(err) {
+				return "", fmt.Errorf("读取已升级内核失败: %w", err)
+			} else {
+				// 文件丢了就退回落到内置版本
+				ClearCustomMark(m.dataDir)
 			}
-			m.Logs.Add("已升级的内核文件无效，回退到内置版本")
-			ClearCustomMark(m.dataDir)
-		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("读取已升级内核失败: %w", err)
 		} else {
-			// 文件丢了就退回落到内置版本
+			// 不能在这里返回 error：Boot 收到 error 会直接 failBoot，
+			// 用户会连软件都打不开。回退内置内核才是正确降级。
 			ClearCustomMark(m.dataDir)
+			m.Logs.Add("自定义内核位于可被普通用户改写的目录，已回退内置内核")
 		}
 	}
 

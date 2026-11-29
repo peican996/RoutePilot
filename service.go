@@ -30,6 +30,7 @@ import (
 	"routepilot/internal/sysproxy"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"golang.org/x/sys/windows"
 )
 
 // proxyBackup 记录接管系统代理之前的原始设置。
@@ -165,6 +166,9 @@ type CoreService struct {
 	backup    proxyBackup
 	booted    bool
 	bootErr   string
+	// saveStateWarned 表示"app-state 落盘失败"已经提示过一次，
+	// 避免同一轮持续失败时每次调用都往 bootErr 里追加重复文案。
+	saveStateWarned bool
 	// tunPrevProxyOn 记录"因为开 TUN 而被临时关掉的系统代理"。
 	// 关 TUN 成功后据此恢复，避免丢失用户原本的接管状态。
 	tunPrevProxyOn bool
@@ -302,9 +306,14 @@ type CoreService struct {
 	delayHistory map[string][]DelaySample
 
 	// 内核版本缓存。Status 被前端高频轮询，/version 一分钟查一次就够。
-	verMu     sync.Mutex
-	verCache  string
-	verCached time.Time
+	// 网络请求绝不能在持锁期间进行：内核僵死时一次请求要等满 2s 超时，
+	// 会把所有 Status 调用者一起卡住。verInflight 保证同一时间只有
+	// 一个请求在飞，其余调用者直接拿到旧值（宁可短暂空着也不叠加超时）。
+	verMu        sync.Mutex
+	verCache     string
+	verCached    time.Time
+	verFailUntil time.Time
+	verInflight  bool
 
 	// /connections 在同一轮轮询里会被 Traffic 和 Connections 各请求一次，
 	// 这里做 500ms 短缓存，避免重复传输和序列化整张连接表。
@@ -473,43 +482,165 @@ func dataDir() string {
 	return filepath.Join(base, dataDirName)
 }
 
+// userConfigDir 便于测试替换，生产环境就是 os.UserConfigDir。
+var userConfigDir = os.UserConfigDir
+
 // migrateDataDir 把旧数据目录搬到新名字下。
-// 只在「新目录不存在 + 旧目录存在」时执行一次，避免覆盖用户已有数据。
+//
+// 迁移必须是"全有或全无"：旧实现直接 copy 到正式目录，只在返回错误时清理，
+// 进程在复制中途被杀就会留下缺文件的正式目录，而下次启动看到"目录已存在"
+// 直接跳过——配置永久缺一半且再也不会重试。
+//
+// 现在的做法：
+//   - 复制到 <base>/<dataDirName>.tmp-<ts>，成功后 rename 成正式目录；
+//   - 正式目录里写 .migrated 标记，只有看到标记才认为迁移完成；
+//   - 正式目录已存在（半成品或上次崩溃）时只补缺，绝不覆盖已有文件；
+//   - 上次中断留下的 tmp 目录在下次启动清理。
 func (s *CoreService) migrateDataDir() {
-	base, err := os.UserConfigDir()
+	base, err := userConfigDir()
 	if err != nil {
 		return
 	}
 	newDir := filepath.Join(base, dataDirName)
+	marker := filepath.Join(newDir, dataDirMigratedMarker)
 
-	if _, err := os.Stat(newDir); err == nil {
-		return // 新目录已存在，什么都不动
+	if _, err := os.Stat(marker); err == nil {
+		return // 迁移已完成
 	}
+	// 上次中断留下的临时目录没有价值，先清掉，避免越积越多。
+	cleanupMigrateTempDirs(base)
+
 	// 按新旧程度依次找：改名链是 ProxDeck → NexusLink → RoutePilot，
 	// 越靠前越新。两个旧目录都在时只搬 NexusLink。
+	var oldDir string
 	for _, legacy := range legacyDirNames {
-		oldDir := filepath.Join(base, legacy)
-		fi, err := os.Stat(oldDir)
-		if err != nil || !fi.IsDir() {
-			continue
+		p := filepath.Join(base, legacy)
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			oldDir = p
+			break
 		}
-
-		// 同一卷内 rename 是原子的，最干净
-		if err := os.Rename(oldDir, newDir); err == nil {
-			return
+	}
+	if oldDir == "" {
+		// 没有可迁移的数据：正式目录若已存在就补标记，避免每次启动重复扫描。
+		if fi, err := os.Stat(newDir); err == nil && fi.IsDir() {
+			_ = writeMigrateMarker(newDir)
 		}
-		// 跨卷或被占用时退化为逐个复制；只有全部成功才删旧目录，
-		// 否则宁可留着让用户手动处理，也不能把没复制过去的数据删掉。
-		if err := copyDirAll(oldDir, newDir); err != nil {
-			// 复制中途失败会留下半成品目录；删掉它，否则下次启动会误以为
-			// 迁移已完成而跳过，配置就永久缺一半。
-			_ = os.RemoveAll(newDir)
-			s.dbg("data dir migrate skipped: %v", err)
-			return
-		}
-		_ = os.RemoveAll(oldDir)
 		return
 	}
+
+	// 正式目录还不存在且同一卷：rename 天然原子，最干净。
+	if _, err := os.Stat(newDir); os.IsNotExist(err) {
+		if err := os.Rename(oldDir, newDir); err == nil {
+			if err := writeMigrateMarker(newDir); err != nil {
+				s.dbg("data dir migrate marker failed: %v", err)
+			}
+			return
+		}
+	}
+
+	// 跨卷、被占用，或正式目录已是半成品：先完整复制到临时目录。
+	tmpDir := fmt.Sprintf("%s.tmp-%d", newDir, time.Now().UnixNano())
+	if err := copyDirAll(oldDir, tmpDir); err != nil {
+		// 临时目录不完整，直接丢弃；正式目录与旧目录都不受影响。
+		_ = os.RemoveAll(tmpDir)
+		s.dbg("data dir migrate skipped: %v", err)
+		return
+	}
+	if _, err := os.Stat(newDir); os.IsNotExist(err) {
+		if err := os.Rename(tmpDir, newDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			s.dbg("data dir migrate rename failed: %v", err)
+			return
+		}
+	} else {
+		// 半成品正式目录：只补缺，绝不覆盖用户/上次已经写入的文件。
+		if err := copyDirMissing(tmpDir, newDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			s.dbg("data dir migrate merge skipped: %v", err)
+			return
+		}
+		_ = os.RemoveAll(tmpDir)
+	}
+	// 全部内容就位后才写标记；标记写失败就保留旧目录，下次继续补。
+	if err := writeMigrateMarker(newDir); err != nil {
+		s.dbg("data dir migrate marker failed: %v", err)
+		return
+	}
+	// 只有确认新目录完整才允许删旧目录。
+	_ = os.RemoveAll(oldDir)
+}
+
+// dataDirMigratedMarker 标记"迁移已完成"。没有它一律视为半成品。
+const dataDirMigratedMarker = ".migrated"
+
+func writeMigrateMarker(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	content := fmt.Sprintf("migrated at %s\n", time.Now().Format(time.RFC3339))
+	return writeFileAtomic(filepath.Join(dir, dataDirMigratedMarker), []byte(content), 0o644)
+}
+
+// cleanupMigrateTempDirs 删除 <base>/<dataDirName>.tmp-* 残留目录。
+func cleanupMigrateTempDirs(base string) {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return
+	}
+	prefix := dataDirName + ".tmp-"
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(base, e.Name()))
+	}
+}
+
+// copyDirMissing 把 src 复制到 dst，但目标已存在同名项时一律跳过。
+// 迁移只能补缺：正式目录里可能已经有用户/上次写入更新的文件。
+func copyDirMissing(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, e := range entries {
+		srcPath := filepath.Join(src, e.Name())
+		dstPath := filepath.Join(dst, e.Name())
+		if _, err := os.Stat(dstPath); err == nil {
+			continue // 已存在，保留目标版本
+		}
+		if e.IsDir() {
+			if err := copyDirMissing(srcPath, dstPath); err != nil {
+				failed = append(failed, e.Name()+"/")
+			}
+			continue
+		}
+		b, err := os.ReadFile(srcPath)
+		if err != nil {
+			failed = append(failed, e.Name())
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if fi, statErr := e.Info(); statErr == nil && fi.Mode().Perm() != 0 {
+			mode = fi.Mode().Perm() | 0o200
+		}
+		if err := writeFileAtomic(dstPath, b, mode); err != nil {
+			failed = append(failed, e.Name())
+		}
+	}
+	if len(failed) > 0 {
+		head := failed
+		if len(head) > 3 {
+			head = head[:3]
+		}
+		return fmt.Errorf("%d 个文件补齐失败（%s）",
+			len(failed), strings.Join(head, ", "))
+	}
+	return nil
 }
 
 // copyDirAll 递归复制目录。
@@ -1402,28 +1533,60 @@ func (s *CoreService) Status() AppStatus {
 // cachedVersion 返回内核版本，最多一分钟查一次。
 // 前端每 1.2 秒轮询一次 Status，每次都打 /version 纯属浪费；
 // 版本只在升级内核时变化，而升级路径会主动清掉缓存。
+//
+// 锁只保护缓存字段；HTTP 请求在锁外进行。失败后 10 秒内不再穿透，
+// 否则内核僵死（端口不响应）时每 1.2 秒就有一次 2 秒超时排队，
+// UI 表现为每两三秒卡一下。
 func (s *CoreService) cachedVersion() string {
 	s.verMu.Lock()
-	defer s.verMu.Unlock()
 	if s.verCache != "" && time.Since(s.verCached) < time.Minute {
-		return s.verCache
+		v := s.verCache
+		s.verMu.Unlock()
+		return v
 	}
 	if s.api == nil {
-		return s.verCache
+		v := s.verCache
+		s.verMu.Unlock()
+		return v
 	}
+	// 失败退避窗口内直接用旧值，不再发起请求。
+	if time.Now().Before(s.verFailUntil) {
+		v := s.verCache
+		s.verMu.Unlock()
+		return v
+	}
+	// 已有请求在飞：不叠加穿透，直接返回旧值。
+	if s.verInflight {
+		v := s.verCache
+		s.verMu.Unlock()
+		return v
+	}
+	s.verInflight = true
+	s.verMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if v, err := s.api.Version(ctx); err == nil {
-		s.verCache = v.Version
+	resp, err := s.api.Version(ctx)
+
+	s.verMu.Lock()
+	s.verInflight = false
+	if err == nil {
+		s.verCache = resp.Version
 		s.verCached = time.Now()
+		s.verFailUntil = time.Time{}
+	} else {
+		s.verFailUntil = time.Now().Add(10 * time.Second)
 	}
-	return s.verCache
+	v := s.verCache
+	s.verMu.Unlock()
+	return v
 }
 
 func (s *CoreService) clearVersionCache() {
 	s.verMu.Lock()
 	s.verCache = ""
 	s.verCached = time.Time{}
+	s.verFailUntil = time.Time{}
 	s.verMu.Unlock()
 }
 
@@ -1686,26 +1849,46 @@ func (s *CoreService) setSystemProxyLocked(on bool, genOK func() bool) error {
 		if genOK != nil && !genOK() {
 			return errProxyStale
 		}
+
+		// 接管前必须先把"还原依据 + 恢复中标记"落盘。这样即使进程在
+		// 写注册表与落盘之间被强制终止，启动侧的 recoverPendingProxyRestore
+		// 也会按 Pending 把注册表还原成用户原配置，而不会留下一个指向
+		// 本程序死端口、磁盘上却没有任何还原依据的代理。
+		bk.Pending = true
+		bk.PendingServer = bk.Server
+		if err := s.persistProxyState(bk); err != nil {
+			// 磁盘没有可用依据，注册表也不能停在我们写了一半的状态。
+			_ = s.applyProxySnapshot(bk)
+			_ = removeProxyState(s.proxyStatePath())
+			return fmt.Errorf("保存系统代理备份失败: %w", err)
+		}
 		if err := ops.Enable(addr); err != nil {
 			// 写了一半也要尽量把注册表拉回原状，不能留下半接管状态。
 			_ = s.applyProxySnapshot(bk)
+			_ = removeProxyState(s.proxyStatePath())
 			return fmt.Errorf("开启系统代理失败: %w", err)
 		}
 		// PAC 优先级高于手动代理，接管时必须移除，否则我们的地址根本不生效。
 		// 原地址已经记在 backup 里，关闭代理时再写回去。
 		if err := ops.ClearAutoConfigURL(); err != nil {
 			_ = s.applyProxySnapshot(bk)
+			_ = removeProxyState(s.proxyStatePath())
 			return fmt.Errorf("清除系统 PAC 设置失败: %w", err)
 		}
 
-		// 备份必须落盘成功后才认为接管成功；否则崩溃后无法识别。
 		if genOK != nil && !genOK() {
 			// 已被 Stop 抢走代际：把刚写进去的接管撤销，回到原始状态。
 			_ = s.applyProxySnapshot(bk)
+			_ = removeProxyState(s.proxyStatePath())
 			return errProxyStale
 		}
+		// 接管成功：清掉恢复中标记，用最终备份覆盖一次。
+		// 这里失败同样按"接管失败"回滚——绝不能把 Pending 留在盘上，
+		// 否则 UI 会一直报"上次系统代理恢复尚未完成"。
+		bk.Pending = false
 		if err := s.persistProxyState(bk); err != nil {
 			_ = s.applyProxySnapshot(bk)
+			_ = removeProxyState(s.proxyStatePath())
 			return fmt.Errorf("保存系统代理备份失败: %w", err)
 		}
 		s.mu.Lock()
@@ -2068,11 +2251,46 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameIntoPlace(tmp, path); err != nil {
 		return err
 	}
 	done = true
 	return nil
+}
+
+// renameIntoPlace 用重试把临时文件替换成目标文件。
+//
+// Windows 上 os.Rename 会因为目标文件正被杀毒软件/索引服务/其他程序
+// 短暂持有而返回 ERROR_SHARING_VIOLATION 或 ERROR_ACCESS_DENIED。
+// 这类占用通常几十毫秒就消失；一次失败就放弃会让"保存状态"静默失效，
+// 表现为重启后配置回退。短暂重试后再报错，并把真实原因带出去。
+func renameIntoPlace(tmp, path string) error {
+	delays := []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond}
+	var err error
+	for attempt := 0; ; attempt++ {
+		if err = os.Rename(tmp, path); err == nil {
+			return nil
+		}
+		if !isFileBusy(err) || attempt >= len(delays) {
+			break
+		}
+		time.Sleep(delays[attempt])
+	}
+	if isFileBusy(err) {
+		return fmt.Errorf("替换 %s 失败：文件被其他程序占用: %w", path, err)
+	}
+	return fmt.Errorf("替换 %s 失败: %w", path, err)
+}
+
+// isFileBusy 判断重命名失败是否属于"目标文件被占用"这类可重试错误。
+func isFileBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return true
+	}
+	return os.IsPermission(err)
 }
 
 // reconcileProxy 让系统代理始终指向内核的真实端口。
@@ -2356,6 +2574,41 @@ func (s *CoreService) setTUN(on bool, restart func() error) error {
 			s.saveAppState()
 			return prepErr
 		}
+	}
+
+	// 准备段已经把系统代理关掉、把"用户原始配置"落盘。此时内核若已经退出，
+	// 绝不能继续提交 tunOn=true：那会留下"无内核 + 系统代理已关 + TUN 显示
+	// 开启"的终态，而且再开系统代理会被 TUN 检查直接拒绝。按切换失败处理，
+	// 把准备段撤销掉。
+	if on && !s.kernelRunning() {
+		// 注册表已被准备段关闭，先还回用户原始配置（不能在持 s.mu 时做）。
+		rbErr := s.applyProxySnapshot(previousRegistry)
+		s.mu.Lock()
+		s.tunChanging = false
+		s.tunOn = prevTUN
+		s.tunPrevProxyOn = prevTunPrevProxy
+		s.proxyOn = false
+		s.backup = proxyBackup{}
+		if rbErr != nil {
+			// 注册表没回到原状：保留快照与字段级记录，交给下次启动还原。
+			s.tunPrevRegistry = previousRegistry
+			s.tunAfterDisable = afterDisable
+			s.tunRestoreTxn = &tunRestoreState{Begin: afterDisable, Want: previousRegistry}
+			s.tunProxyPending = true
+		} else {
+			s.tunPrevRegistry = proxyBackup{}
+			s.tunAfterDisable = proxyBackup{}
+			s.tunRestoreTxn = nil
+			s.tunProxyPending = false
+		}
+		// 内核已停，无法当场重新接管系统代理；把意图留给启动恢复流程。
+		s.restoreProxy = prevProxyOn
+		s.mu.Unlock()
+		if rbErr != nil {
+			s.dbg("TUN 切换取消且注册表回滚失败，已标记待恢复: %v", rbErr)
+		}
+		s.saveAppState()
+		return fmt.Errorf("内核已停止，TUN 切换已取消")
 	}
 
 	if s.kernelRunning() {
@@ -5375,9 +5628,25 @@ func (s *CoreService) dbg(format string, a ...any) {
 }
 
 // saveAppState 实时落盘。不攒到退出时再写——崩溃也能恢复上次的状态。
+//
+// 落盘失败不能只写 debug.log：GUI 进程里没人看得到那份日志，用户只会
+// 发现"重启后设置回退了"。首次失败通过 bootErr 显示一次，成功一次后
+// 复位，后续再失败会重新提示，但同一轮失败不会刷屏。
 func (s *CoreService) saveAppState() {
-	if err := s.saveAppStateErr(); err != nil {
-		s.dbg("save app state failed: %v", err)
+	err := s.saveAppStateErr()
+	if err == nil {
+		s.mu.Lock()
+		s.saveStateWarned = false
+		s.mu.Unlock()
+		return
+	}
+	s.dbg("save app state failed: %v", err)
+	s.mu.Lock()
+	warned := s.saveStateWarned
+	s.saveStateWarned = true
+	s.mu.Unlock()
+	if !warned {
+		s.appendBootErr("配置保存失败，重启后会丢失本次修改: " + err.Error())
 	}
 }
 

@@ -279,6 +279,11 @@ type Manager struct {
 	// 升级后的首次启动失败时用它回滚；只在同一次进程内有效。
 	lastBackup string
 
+	// auxErr 记录附属文件（wintun.dll）落盘失败的原因，受 mu 保护。
+	// 这类文件缺失/版本不符会让内核在不报错的情况下跑不起来（TUN 场景），
+	// 所以 Start 必须 fail-closed：写不进去就不启动，而不是"试着碰运气"。
+	auxErr error
+
 	// hook 仅用于测试注入确定性 barrier（process-started / before-running）。
 	// 生产环境为 nil，不参与生命周期判断。
 	hook func(stage string)
@@ -325,6 +330,7 @@ func (m *Manager) ExePath() string {
 // 再看 exe 所在目录，两处都放最省心。
 func (m *Manager) EnsureAux(files map[string][]byte) {
 	dirs := []string{m.dataDir, filepath.Join(m.dataDir, "bin")}
+	var failed error
 	for name, data := range files {
 		sum := sha256.Sum256(data)
 		for _, d := range dirs {
@@ -334,11 +340,24 @@ func (m *Manager) EnsureAux(files map[string][]byte) {
 			if b, err := os.ReadFile(p); err == nil && sha256.Sum256(b) == sum {
 				continue
 			}
+			// 写失败不在这里吞掉：被占用的 wintun.dll 往往是被
+			// 恶意/旧版本驱动的只读句柄顶住了，留在原地的文件会被
+			// mihomo 直接加载。记录下来交给 Start 决定是否拒启。
 			if err := os.WriteFile(p, data, 0o644); err != nil {
 				m.Logs.Add(fmt.Sprintf("释放附属文件 %s 失败: %v", name, err))
+				if failed == nil {
+					failed = fmt.Errorf("%s: %w", p, err)
+				}
 			}
 		}
 	}
+	m.mu.Lock()
+	if failed != nil {
+		m.auxErr = fmt.Errorf("附属文件写入失败: %w", failed)
+	} else {
+		m.auxErr = nil
+	}
+	m.mu.Unlock()
 }
 
 // Start 以指定的配置文件启动内核。
@@ -364,6 +383,13 @@ func (m *Manager) startLocked(configPath string) error {
 	if m.state == StateStopping {
 		m.mu.Unlock()
 		return ErrLifecycleBusy
+	}
+	// 附属文件写失败时不启动：wintun.dll 缺失或旧版本残留会让 TUN
+	// 静默失效，比直接报错更难排查。这里不动状态，用户修好目录后可重试。
+	if m.auxErr != nil {
+		err := m.auxErr
+		m.mu.Unlock()
+		return fmt.Errorf("%w，拒绝启动内核（请检查数据目录权限或关闭占用该文件的进程）", err)
 	}
 	if m.exePath == "" {
 		m.mu.Unlock()
@@ -470,6 +496,8 @@ func (m *Manager) startLocked(configPath string) error {
 	}
 	m.state = StateRunning
 	m.lastErr = ""
+	// 启动成功说明附属文件已可用，清掉上次的写入失败记录。
+	m.auxErr = nil
 	m.mu.Unlock()
 	return nil
 }

@@ -240,9 +240,14 @@ func newGuardedClient(insecure bool, deps fetchDeps) *http.Client {
 //   - 默认只允许同站跳转（同主机，或一方是另一方的子域）；
 //   - 跨站默认拒绝，防止订阅 token 随跳转落到第三方；
 //   - 禁止 https → http 降级；
-//   - 禁止重定向目标携带 userinfo（会被 Go 自动转成 Authorization）。
+//   - 禁止重定向目标**新引入** userinfo（会被 Go 自动转成 Authorization）。
+//
+// 关于 userinfo 只比"是否变化"：相对 Location（如 /b）经 ResolveReference
+// 解析后会继承 base 的 userinfo，改成绝对比较会把 https://user:pass@host/a
+// + Location: /b 这种正常续期误判成攻击，整单失败。
 func redirectAllowed(prev, next *url.URL) error {
-	if next.User != nil {
+	// Userinfo.String() 对 nil 接收者是安全的，直接比较即可。
+	if next.User.String() != prev.User.String() {
 		return fmt.Errorf("%w: 重定向目标携带 userinfo", ErrBlockedAddress)
 	}
 	if prev.Scheme == "https" && next.Scheme != "https" {
