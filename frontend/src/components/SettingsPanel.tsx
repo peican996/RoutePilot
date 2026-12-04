@@ -222,7 +222,7 @@ export default function SettingsPanel({
     setErr("");
     try {
       await svc.SetSiteRuleWithType(domain, siteType, siteTarget);
-      setSiteRules(await svc.SiteRules());
+      setSiteRules((await svc.SiteRules()) ?? []);
       setSiteDomain("");
       setNote(
         `${domain} 已按「${siteType === "exact" ? "精确域名" : "域名后缀"} / ${sitePolicyLabel(siteTarget)}」分流`,
@@ -245,7 +245,7 @@ export default function SettingsPanel({
     setErr("");
     try {
       await svc.SetSiteRuleWithType(rule.domain, rule.type, policy);
-      setSiteRules(await svc.SiteRules());
+      setSiteRules((await svc.SiteRules()) ?? []);
       setNote(`${rule.domain} 已改走「${sitePolicyLabel(policy)}」`);
       schedNoteClear(TOAST_NOTE_MS);
     } catch (e) {
@@ -261,7 +261,7 @@ export default function SettingsPanel({
     setErr("");
     try {
       await svc.DeleteSiteRuleWithType(rule.domain, rule.type);
-      setSiteRules(await svc.SiteRules());
+      setSiteRules((await svc.SiteRules()) ?? []);
       setNote(`已删除 ${rule.domain} 的网站规则`);
       schedNoteClear(TOAST_NOTE_MS);
     } catch (e) {
@@ -276,7 +276,7 @@ export default function SettingsPanel({
     setRulesOpen(true);
     setRulesLoading(true);
     try {
-      setRules(await svc.ListRules());
+      setRules((await svc.ListRules()) ?? []);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

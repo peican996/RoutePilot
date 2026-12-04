@@ -284,8 +284,8 @@ export default function App() {
       if (!alive || mine !== seq) return;
       if (n.status === "fulfilled") setNodes(Array.isArray(n.value) ? n.value : []);
       if (s.status === "fulfilled" && s.value) setSub(s.value);
-      if (r.status === "fulfilled") applyPolledProcRules(r.value ?? {});
-      if (l.status === "fulfilled" && l.value) setSubs(l.value);
+      if (r.status === "fulfilled") applyPolledProcRules(compactMap(r.value));
+      if (l.status === "fulfilled" && l.value) setSubs(asSubList(l.value));
     };
     void tick();
     const id = window.setInterval(tick, hidden ? POLL_LIST_HIDDEN_MS : POLL_LIST_MS);
@@ -785,7 +785,7 @@ export default function App() {
     const load = () =>
       svc
         .TrafficHistory()
-        .then(setTrafficHistory)
+        .then((v) => setTrafficHistory(v ?? []))
         .catch(logErr);
     load();
     // 每分钟采样一次，图表也跟着每分钟刷新就够
@@ -829,7 +829,7 @@ export default function App() {
     const load = () =>
       svc
         .NodeDelayHistory()
-        .then(setDelayHist)
+        .then((v) => setDelayHist(compactDelayHist(v)))
         .catch(logErr);
     load();
     const timer = window.setInterval(load, 60_000);
@@ -976,7 +976,7 @@ export default function App() {
     setErr("");
     try {
       const r = await svc.TestAllNodes();
-      setDelays(r ?? {});
+      setDelays(compactMap(r));
       setSortByDelay(true);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -1047,6 +1047,36 @@ export default function App() {
     }
     setStatus({ ...next, mode });
   };
+
+  // TS 绑定把 Go 的 map[string]T 生成为「索引签名可选」、nil slice/map 生成为 | null。
+  // 这两个 helper 只做类型收敛：丢掉 null 项、忽略 undefined 值，运行时拿到的
+  // Go 数据本来就不含 null 值，因此不改变任何行为。
+  const compactMap = <T,>(m: Record<string, T | undefined> | null | undefined): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(m ?? {})) {
+      if (v !== undefined && v !== null) out[k] = v as T;
+    }
+    return out;
+  };
+
+  const compactDelayHist = (
+    m: Record<string, Array<{ t: number; d: number }> | null | undefined> | null | undefined,
+  ): Record<string, Array<{ t: number; d: number }>> => {
+    const out: Record<string, Array<{ t: number; d: number }>> = {};
+    for (const [k, v] of Object.entries(m ?? {})) {
+      if (Array.isArray(v)) out[k] = v;
+    }
+    return out;
+  };
+
+  // ListSubscriptions 的 Go 返回类型是 map[string]any，绑定层只能给 `{[k:string]: any}`。
+  // 运行时形状固定是 {items, active}，这里做一次形状收敛并容错。
+  const asSubList = (v: {
+    [k: string]: any;
+  }): { items: SubItem[]; active: number } => ({
+    items: Array.isArray(v.items) ? (v.items as SubItem[]) : [],
+    active: typeof v.active === "number" ? v.active : 0,
+  });
 
   const applyPolledProcRules = (next: Record<string, string>) => {
     const g = procGuardRef.current;
