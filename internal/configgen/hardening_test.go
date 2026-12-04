@@ -134,3 +134,55 @@ func TestBuildAllowlistsOwnListenerKeys(t *testing.T) {
 		t.Fatalf("external-controller 应绑定回环，实际 %v", cfg["external-controller"])
 	}
 }
+
+// 订阅自带的 HTTP 健康检查地址必须升级为 HTTPS：mihomo 会因为 HTTP 地址
+// 被劫持而反复把节点误判为不可用。内网/回环/裸 IP 必须保持原样。
+func TestBuildUpgradesHealthCheckToHTTPS(t *testing.T) {
+	base := map[string]any{
+		"proxies": []any{map[string]any{"name": "a", "type": "ss"}},
+		"proxy-groups": []any{
+			map[string]any{"name": "自动选择", "type": "url-test", "url": "http://www.YouTube.com"},
+			map[string]any{"name": "故障转移", "type": "fallback", "url": "http://cp.cloudflare.com/generate_204"},
+			map[string]any{"name": "手动", "type": "select", "proxies": []any{"a"}},
+			map[string]any{"name": "内网测试", "type": "url-test", "url": "http://192.168.1.1/health"},
+		},
+		"proxy-providers": map[string]any{
+			"pp": map[string]any{
+				"type":         "file",
+				"path":         "./pp.yaml",
+				"health-check": map[string]any{"enable": true, "url": "http://www.gstatic.com/generate_204"},
+			},
+		},
+		"cfw-latency-url": "http://YouTube.com/generate_204",
+	}
+
+	cfg := Build(Options{Base: base, MixedPort: 7890, APIPort: 9090, Secret: "s"})
+
+	groups, _ := cfg["proxy-groups"].([]any)
+	got := map[string]string{}
+	for _, g := range groups {
+		m := g.(map[string]any)
+		name, _ := m["name"].(string)
+		if u, ok := m["url"].(string); ok {
+			got[name] = u
+		}
+	}
+	if got["自动选择"] != "https://www.YouTube.com" {
+		t.Fatalf("url-test 应升级为 https，实际 %q", got["自动选择"])
+	}
+	if got["故障转移"] != "https://cp.cloudflare.com/generate_204" {
+		t.Fatalf("fallback 应升级为 https，实际 %q", got["故障转移"])
+	}
+	if got["内网测试"] != "http://192.168.1.1/health" {
+		t.Fatalf("内网地址不应被改动，实际 %q", got["内网测试"])
+	}
+
+	providers := cfg["proxy-providers"].(map[string]any)
+	hc := providers["pp"].(map[string]any)["health-check"].(map[string]any)
+	if hc["url"] != "https://www.gstatic.com/generate_204" {
+		t.Fatalf("provider health-check 应升级为 https，实际 %q", hc["url"])
+	}
+	if cfg["cfw-latency-url"] != "https://YouTube.com/generate_204" {
+		t.Fatalf("cfw-latency-url 应升级为 https，实际 %q", cfg["cfw-latency-url"])
+	}
+}

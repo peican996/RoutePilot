@@ -3,6 +3,8 @@ package configgen
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -194,6 +196,77 @@ func sanitizeSubscriptionConfig(cfg map[string]any) {
 	}
 }
 
+// normalizeHealthCheckURLs 把订阅自带的 HTTP 探测地址升级为 HTTPS。
+//
+// 只处理三类真正参与测速的字段：url-test / fallback / load-balance 组的
+// url，以及 proxy-providers 的 health-check.url。localhost、裸 IP（含内网
+// 网段）和 .local/.lan/.internal 等内网域名保持原样——这些地址常常只提供
+// HTTP，盲目升级反而会把可用配置改坏。
+func normalizeHealthCheckURLs(cfg map[string]any) {
+	switch groups := cfg["proxy-groups"].(type) {
+	case []any:
+		for _, g := range groups {
+			if m, ok := g.(map[string]any); ok {
+				upgradeGroupTestURL(m)
+			}
+		}
+	case []map[string]any:
+		for _, m := range groups {
+			upgradeGroupTestURL(m)
+		}
+	}
+
+	if providers, ok := cfg["proxy-providers"].(map[string]any); ok {
+		for _, p := range providers {
+			if m, ok := p.(map[string]any); ok {
+				if hc, ok := m["health-check"].(map[string]any); ok {
+					upgradeURLField(hc, "url")
+				}
+			}
+		}
+	}
+
+	// CFW 遗留字段，mihomo 不读，但保持配置口径一致，避免误导。
+	if v, ok := cfg["cfw-latency-url"].(string); ok {
+		cfg["cfw-latency-url"] = upgradeHTTPURL(v)
+	}
+}
+
+func upgradeGroupTestURL(g map[string]any) {
+	switch t, _ := g["type"].(string); t {
+	case "url-test", "fallback", "load-balance":
+		upgradeURLField(g, "url")
+	}
+}
+
+func upgradeURLField(m map[string]any, key string) {
+	if v, ok := m[key].(string); ok {
+		m[key] = upgradeHTTPURL(v)
+	}
+}
+
+// upgradeHTTPURL 仅把公网 HTTP 地址升级为 HTTPS，其余原样返回。
+func upgradeHTTPURL(raw string) string {
+	if !strings.HasPrefix(strings.ToLower(raw), "http://") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return raw
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || net.ParseIP(host) != nil {
+		return raw
+	}
+	for _, suffix := range []string{".local", ".lan", ".internal", ".home.arpa"} {
+		if strings.HasSuffix(host, suffix) {
+			return raw
+		}
+	}
+	u.Scheme = "https"
+	return u.String()
+}
+
 // ErrUntrustedConfig 表示订阅里出现了本应用无法安全接管的字段，
 // 本次配置被整体拒绝。上层可以用 errors.Is 识别并提示用户换订阅。
 var ErrUntrustedConfig = errors.New("订阅配置不可信")
@@ -274,6 +347,10 @@ func Build(o Options) map[string]any {
 	// 订阅内容不可全信：入站监听、隧道、外部 UI 等字段会以管理员权限
 	// 在内核里生效，必须由本应用白名单式接管或直接剥掉。
 	sanitizeSubscriptionConfig(cfg)
+
+	// 健康检查地址统一升级到 HTTPS。mihomo 明确警告：HTTP 测试地址会被
+	// 部分机场劫持、不兼容重复 HEAD，导致节点被反复误判为不可用。
+	normalizeHealthCheckURLs(cfg)
 
 	// 以下字段无论订阅里怎么写都必须由本应用决定，否则端口会撞车、
 	// 控制 API 会被订阅里的设置顶掉。
