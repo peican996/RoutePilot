@@ -865,6 +865,10 @@ func (s *CoreService) Boot() {
 
 // options 汇总当前端口与密钥，供生成配置使用。
 func (s *CoreService) options() configgen.Options {
+	// IPv6 出口探测放在取锁之前：缓存未命中时最多阻塞约 1.2 秒，
+	// 不能持有 RLock 期间做网络 IO，否则会拖住 TUN 切换等写操作。
+	// 探测结果决定是否在配置里熔断 IPv6（见 configgen.Options.IPv6Unreachable）。
+	ipv6Unreachable := configgen.IPv6Unreachable()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	mode := s.mode
@@ -901,6 +905,7 @@ func (s *CoreService) options() configgen.Options {
 		ProcessGroups:      combined.Groups,
 		SiteRules:          sitePlan.Rules,
 		SmartRouting:       s.smartRouting,
+		IPv6Unreachable:    ipv6Unreachable,
 		Base:               s.subConfig,
 	}
 }

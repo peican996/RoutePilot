@@ -53,6 +53,16 @@ type Options struct {
 	// 其余流量继续交给订阅规则决定出口。
 	SmartRouting bool
 
+	// IPv6Unreachable 表示本机 IPv6 出口实测不可达（拿到 RA 地址但公网
+	// IPv6 全部超时是国内宽带的常见形态）。此时 Build 会：
+	//  1. 在规则最前面对 IPv6 做熔断（本机/局域网 v6 仍直连，其余 REJECT）；
+	//  2. 关闭内核 DNS 的 AAAA 下发；
+	//  3. TUN 开启时强制保持内核 IPv6 接管，保证熔断规则能看到 IPv6 流量。
+	// 不处理的话，优先拨 IPv6 的应用（阿里云盘、系统服务等）会卡在
+	// i/o timeout，表现为"无法连接网络"而不是快速回退 IPv4。
+	// 探测由上层做并传入，Build 本身不发起任何网络 IO。
+	IPv6Unreachable bool
+
 	// Base 是订阅解析出来的原始配置。为空时退化为一份最小可用的直连配置。
 	Base map[string]any
 
@@ -109,6 +119,21 @@ func defaultRulesFor(group string) []string {
 		"GEOIP,LAN,DIRECT,no-resolve",
 		"GEOIP,CN,DIRECT",
 		"MATCH," + group,
+	}
+}
+
+// ipv6GuardRules 是 IPv6 出口不可达时插到所有规则最前面的熔断规则。
+//
+// 前三条让本机回环、局域网 ULA 与链路本地保持直连（不经过内核慢路径），
+// 最后一条把其余 IPv6 流量立刻 REJECT：应用收到连接失败后立即回退 IPv4，
+// 而不是等 SYN 超时。必须用 REJECT 而不是 DIRECT/不写规则——本机 IPv6
+// 出口本身就是坏的，放出去只会让连接悬着。
+func ipv6GuardRules() []string {
+	return []string{
+		"IP-CIDR6,::1/128,DIRECT,no-resolve",
+		"IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+		"IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+		"IP-CIDR6,::/0,REJECT,no-resolve",
 	}
 }
 
@@ -431,6 +456,14 @@ func Build(o Options) map[string]any {
 	// payload 只写匹配条件，出口由外层 RULE-SET 的第二个参数决定。
 	// 所以按策略拆成两个 provider，而不是把出口写进规则里。
 	var prepend []any
+	// IPv6 熔断必须排在最前（含进程分流之前）：已指定 DIRECT 的进程
+	// （如阿里云盘）如果先命中 pp-direct 再走 IPv6，就会绕过熔断直拨坏掉的
+	// IPv6 出口并卡在超时，等于没修。
+	if o.IPv6Unreachable {
+		for _, rule := range ipv6GuardRules() {
+			prepend = append(prepend, rule)
+		}
+	}
 	if o.ProcessRules {
 		directPath := o.ProcessDirectPath
 		if directPath == "" {
@@ -497,6 +530,11 @@ func Build(o Options) map[string]any {
 	if dns, ok := cfg["dns"].(map[string]any); ok {
 		dns["enable"] = true
 		dns["listen"] = fmt.Sprintf("127.0.0.1:%d", o.DNSListen)
+		if o.IPv6Unreachable {
+			// 不再下发 AAAA：依赖内核 DNS 的应用直接拿不到 IPv6 地址，
+			// 从源头避免发往坏出口的 IPv6 连接。
+			dns["ipv6"] = false
+		}
 		cfg["dns"] = dns
 	} else {
 		cfg["dns"] = defaultDNS(o.DNSListen)
@@ -504,6 +542,12 @@ func Build(o Options) map[string]any {
 
 	// TUN 段由本应用独占控制，订阅里就算有也一律覆盖。
 	if o.Tun {
+		if o.IPv6Unreachable {
+			// 保持内核接管 IPv6，熔断规则才有机会命中并快速 REJECT。
+			// 若订阅把全局 ipv6 写成 false，TUN 不再劫持 IPv6，流量会直接
+			// 走坏掉的物理出口，熔断规则形同虚设。
+			cfg["ipv6"] = true
+		}
 		cfg["tun"] = map[string]any{
 			"enable": true,
 			// mixed = system + gvisor 混合。Windows 上纯 system 栈兼容性差，

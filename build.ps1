@@ -4,7 +4,7 @@
 #       .\build.ps1 -Version 1.2.3  指定写进 exe 版本信息的版本号
 param(
     [switch]$ChinaMirror,
-    [string]$Version = "1.6.0"
+    [string]$Version = "1.6.1"
 )
 
 $ErrorActionPreference = "Stop"

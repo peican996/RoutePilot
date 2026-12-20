@@ -6,7 +6,7 @@
 main.go 里按资源 ID 1 设置窗口图标的逻辑也会静默失败。
 
 用法：
-    python scripts/gen-resources.py            # 使用默认版本 1.6.0
+    python scripts/gen-resources.py            # 使用默认版本 1.6.1
     python scripts/gen-resources.py 1.2.3      # 发布流程传入实际版本
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = "github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0"
-DEFAULT_VERSION = "1.6.0"
+DEFAULT_VERSION = "1.6.1"
 OUTPUT = ROOT / "rsrc_windows_amd64.syso"
 
 
